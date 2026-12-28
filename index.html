@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NMEA Visualizer — Phase 1 (Track Coloring + COG)</title>
+  <link
+    rel="stylesheet"
+    href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css"
+    crossorigin="anonymous"
+  />
+  <style>
+    :root {
+      --bg: #0f141b;
+      --panel: #171f2a;
+      --border: #2a3748;
+      --text: #e6edf5;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --err: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: grid;
+      grid-template-rows: auto 1fr;
+      min-height: 100vh;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding: 10px 14px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+    }
+    header input[type="text"], header select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 13px;
+    }
+    header input[type="text"] { width: 210px; }
+    button {
+      background: #233246;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: #0369a1; border-color: #0284c7; }
+    button.danger { background: #7f1d1d; border-color: #b91c1c; }
+    .badge {
+      font-size: 12px;
+      padding: 4px 8px;
+      border-radius: 999px;
+      background: #1e293b;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .badge.ok { color: #86efac; border-color: #166534; }
+    main {
+      display: grid;
+      grid-template-columns: 1.45fr 1fr;
+      gap: 10px;
+      padding: 10px;
+    }
+    @media (max-width: 980px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+    .card-header {
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 600;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .map-wrap { position: relative; flex: 1; min-height: 390px; display: flex; flex-direction: column; }
+    #map { width: 100%; height: 100%; min-height: 390px; flex: 1; }
+    .legend {
+      position: absolute;
+      bottom: 12px;
+      right: 12px;
+      z-index: 500;
+      background: rgba(15, 20, 27, 0.92);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 11.5px;
+      min-width: 175px;
+      backdrop-filter: blur(4px);
+    }
+    .legend-title { font-weight: 700; margin-bottom: 6px; color: var(--text); }
+    .legend-row { display: flex; align-items: center; gap: 7px; margin: 3px 0; color: var(--muted); }
+    .swatch { width: 14px; height: 5px; border-radius: 2px; display: inline-block; }
+    .swatch.missing { border-top: 2px dashed #94a3b8; height: 0; }
+    .right-col { display: grid; grid-template-rows: auto auto 1fr; gap: 10px; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      padding: 10px;
+    }
+    .kpi {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px;
+    }
+    .kpi .label { font-size: 11px; color: var(--muted); }
+    .kpi .val { font-size: 15px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .plots {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      padding: 0 10px 10px;
+    }
+    canvas {
+      width: 100%;
+      height: 220px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+    }
+    .replay-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      padding: 8px 12px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+    }
+    #log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.4;
+      padding: 8px 12px;
+      margin: 0;
+      height: 180px;
+      overflow: auto;
+      background: var(--bg);
+      white-space: pre;
+    }
+    .cog-marker {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 32px;
+      height: 32px;
+      transform-origin: center center;
+    }
+    .cog-arrow {
+      width: 0;
+      height: 0;
+      border-left: 9px solid transparent;
+      border-right: 9px solid transparent;
+      border-bottom: 24px solid #38bdf8;
+      filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.85));
+    }
+    .cog-still .cog-arrow {
+      border-bottom-color: #94a3b8;
+      opacity: 0.65;
+    }
+    .crumb-arrow {
+      color: #f8fafc;
+      font-size: 12px;
+      font-weight: 700;
+      text-shadow: 0 0 3px #0f172a, 0 0 6px #0f172a;
+      line-height: 1;
+      pointer-events: none;
+    }
+    .leaflet-tooltip.nmea-tip {
+      background: #0f141b;
+      color: #e6edf5;
+      border: 1px solid #38bdf8;
+      border-radius: 6px;
+      padding: 6px 8px;
+      font-size: 11.5px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <label class="badge">
+      File: <input id="fileInput" type="file" accept=".nmea,.txt,.log,.gps" />
+    </label>
+    <input id="wsUrl" type="text" value="ws://127.0.0.1:8765" placeholder="ws://host:port" />
+    <button id="wsToggle" class="primary">Connect WS</button>
+    <select id="baudRate" title="Baud Rate">
+      <option value="4800">4800</option>
+      <option value="9600" selected>9600</option>
+      <option value="38400">38400</option>
+      <option value="115200">115200</option>
+    </select>
+    <button id="serialToggle">Connect Serial</button>
+    <button id="clearBtn">Clear Track</button>
+    <span id="parserBadge" class="badge">Parser: loading...</span>
+    <span id="statusBadge" class="badge">Idle</span>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="card-header">
+        <span>Map & Track</span>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <label style="font-size:12px;">
+            Color by:
+            <select id="colorMetric">
+              <option value="speed" selected>Speed (kn)</option>
+              <option value="hdop">HDOP</option>
+              <option value="sats">Satellites Used</option>
+            </select>
+          </label>
+          <span id="cogBadge" class="badge">COG: —</span>
+          <span id="fixInfo" class="badge">No Fix</span>
+        </div>
+      </div>
+
+      <div class="map-wrap">
+        <div id="map"></div>
+        <div id="legend" class="legend"></div>
+      </div>
+
+      <div class="replay-bar">
+        <button id="playPauseBtn" disabled>Play</button>
+        <input id="seekRange" type="range" min="0" max="0" value="0" style="flex:1; min-width:120px;" disabled />
+        <select id="speedSelect">
+          <option value="1">1x</option>
+          <option value="5" selected>5x</option>
+          <option value="20">20x</option>
+          <option value="0">Instant</option>
+        </select>
+        <span id="replayPos">0 / 0</span>
+      </div>
+    </section>
+
+    <div class="right-col">
+      <section class="card">
+        <div class="card-header">Telemetry</div>
+        <div class="kpis">
+          <div class="kpi"><div class="label">Lat / Lon</div><div id="kpiLatLon" class="val">—</div></div>
+          <div class="kpi"><div class="label">Altitude (m)</div><div id="kpiAlt" class="val">—</div></div>
+          <div class="kpi"><div class="label">Speed (kn)</div><div id="kpiSpeed" class="val">—</div></div>
+          <div class="kpi"><div class="label">HDOP / Sats</div><div id="kpiHdop" class="val">—</div></div>
+        </div>
+        <div class="plots">
+          <canvas id="skyCanvas" width="320" height="220"></canvas>
+          <canvas id="snrCanvas" width="320" height="220"></canvas>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <span>Raw NMEA Log</span>
+          <label style="font-size:12px; font-weight:400;">
+            <input id="autoScroll" type="checkbox" checked /> Auto-scroll
+          </label>
+        </div>
+        <pre id="log"></pre>
+      </section>
+    </div>
+  </main>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js" crossorigin="anonymous"></script>
+  <script type="module">
+    const STILL_SPEED_THRESHOLD_KN = 1.0;
+
+    // --- 1. Parser setup ---
+    let GpsCtor = null;
+    try {
+      const mod = await import("https://esm.sh/gps@0.8.1/browser");
+      GpsCtor = mod.default || mod.GPS;
+      document.getElementById("parserBadge").textContent = "Parser: gps@0.8.1";
+      document.getElementById("parserBadge").classList.add("ok");
+    } catch {
+      document.getElementById("parserBadge").textContent = "Parser: fallback";
+    }
+
+    function verifyChecksum(line) {
+      const star = line.indexOf("*");
+      if (!line.startsWith("$") || star === -1) return true;
+      const expected = line.slice(star + 1, star + 3).toUpperCase();
+      let sum = 0;
+      for (let i = 1; i < star; i++) sum ^= line.charCodeAt(i);
+      return sum.toString(16).toUpperCase().padStart(2, "0") === expected;
+    }
+
+    function nmeaToDeg(val, dir) {
+      if (!val || !dir) return null;
+      const num = parseFloat(val);
+      if (Number.isNaN(num)) return null;
+      const deg = Math.floor(num / 100);
+      const min = num - deg * 100;
+      let out = deg + min / 60;
+      if (dir === "S" || dir === "W") out = -out;
+      return out;
+    }
+
+    function bearingBetween(lat1, lon1, lat2, lon2) {
+      const toRad = (d) => (d * Math.PI) / 180;
+      const dLon = toRad(lon2 - lon1);
+      const y = Math.sin(dLon) * Math.cos(toRad(lat2));
+      const x =
+        Math.cos(toRad(lat1)) * Math.sin(toRad(lat2)) -
+        Math.sin(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.cos(dLon);
+      return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360;
+    }
+
+    // --- 2. State & Map ---
+    const state = {
+      lat: null, lon: null, alt: null, speedKnots: null, trackDeg: null,
+      utcTime: null, fixQuality: 0, hdop: null, satsUsedCount: null,
+      satsUsed: new Set(), satsById: new Map(),
+      lineBuffer: "",
+      points: [], // { lat, lon, speed, hdop, sats, cog, utc }
+      renderedSegmentCount: 0,
+      lastArrowIndex: -1
+    };
+
+    const map = L.map("map").setView([32.0853, 34.7818], 13);
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap"
+    }).addTo(map);
+
+    const trackLayer = L.layerGroup().addTo(map);
+    const arrowLayer = L.layerGroup().addTo(map);
+    const segmentRecords = []; // { line, pointA, pointB }
+
+    const cogIcon = L.divIcon({
+      className: "",
+      iconSize: [32, 32],
+      iconAnchor: [16, 16],
+      html: '<div id="cogRotator" class="cog-marker"><div class="cog-arrow"></div></div>'
+    });
+    const cogMarker = L.marker([32.0853, 34.7818], { icon: cogIcon, zIndexOffset: 600 }).addTo(map);
+
+    // --- 3. Metric Colors & Dynamic Legend ---
+    function getMetricColor(metric, pt) {
+      if (metric === "speed") {
+        const v = pt.speed;
+        if (v == null || Number.isNaN(v)) return { color: "#94a3b8", dashArray: "4 6" };
+        if (v < 1) return { color: "#64748b", dashArray: null };
+        if (v < 15) return { color: "#38bdf8", dashArray: null };
+        if (v < 35) return { color: "#22c55e", dashArray: null };
+        return { color: "#f59e0b", dashArray: null };
+      }
+      if (metric === "hdop") {
+        const h = pt.hdop;
+        if (h == null || Number.isNaN(h)) return { color: "#94a3b8", dashArray: "4 6" };
+        if (h <= 1.5) return { color: "#22c55e", dashArray: null };
+        if (h <= 3.0) return { color: "#eab308", dashArray: null };
+        if (h <= 6.0) return { color: "#f97316", dashArray: null };
+        return { color: "#ef4444", dashArray: null };
+      }
+      const s = pt.sats;
+      if (s == null || Number.isNaN(s)) return { color: "#94a3b8", dashArray: "4 6" };
+      if (s < 4) return { color: "#ef4444", dashArray: null };
+      if (s <= 7) return { color: "#eab308", dashArray: null };
+      return { color: "#22c55e", dashArray: null };
+    }
+
+    const LEGENDS = {
+      speed: {
+        title: "Legend: Speed (kn)",
+        rows: [
+          ["#64748b", "< 1 kn (Still)"],
+          ["#38bdf8", "1–15 kn"],
+          ["#22c55e", "15–35 kn"],
+          ["#f59e0b", "35+ kn"]
+        ]
+      },
+      hdop: {
+        title: "Legend: HDOP (lower is better)",
+        rows: [
+          ["#22c55e", "≤ 1.5 (Excellent)"],
+          ["#eab308", "1.5–3.0 (Good)"],
+          ["#f97316", "3.0–6.0 (Fair)"],
+          ["#ef4444", "> 6.0 (Poor)"]
+        ]
+      },
+      sats: {
+        title: "Legend: Satellites Used",
+        rows: [
+          ["#ef4444", "< 4 satellites"],
+          ["#eab308", "4–7 satellites"],
+          ["#22c55e", "8+ satellites"]
+        ]
+      }
+    };
+
+    function renderLegend() {
+      const metric = document.getElementById("colorMetric").value;
+      const cfg = LEGENDS[metric];
+      const rowsHtml = cfg.rows
+        .map(([c, lbl]) => `<div class="legend-row"><span class="swatch" style="background:${c}"></span><span>${lbl}</span></div>`)
+        .join("");
+      document.getElementById("legend").innerHTML = `
+        <div class="legend-title">${cfg.title}</div>
+        ${rowsHtml}
+        <div class="legend-row"><span class="swatch missing"></span><span>Missing / N/A</span></div>
+      `;
+    }
+
+    function createSegment(a, b, metric) {
+      const style = getMetricColor(metric, b);
+      const line = L.polyline([[a.lat, a.lon], [b.lat, b.lon]], {
+        color: style.color,
+        dashArray: style.dashArray,
+        weight: 4,
+        opacity: 0.92
+      }).addTo(trackLayer);
+
+      line.bindTooltip("", { sticky: true, className: "nmea-tip" });
+      line.on("mouseover", () => {
+        const cogTxt = b.cog != null ? `${b.cog.toFixed(1)}°` : "N/A";
+        const spdTxt = b.speed != null ? `${b.speed.toFixed(1)} kn` : "N/A";
+        const hdopTxt = b.hdop != null ? b.hdop.toFixed(1) : "N/A";
+        const satsTxt = b.sats != null ? String(b.sats) : "N/A";
+        line.setTooltipContent(
+          `UTC: ${b.utc || "—"}<br>` +
+          `Pos: ${b.lat.toFixed(5)}, ${b.lon.toFixed(5)}<br>` +
+          `COG: ${cogTxt} | Speed: ${spdTxt}<br>` +
+          `HDOP: ${hdopTxt} | Sats: ${satsTxt}`
+        );
+      });
+
+      segmentRecords.push({ line, pointA: a, pointB: b });
+    }
+
+    function recolorAllSegments() {
+      const metric = document.getElementById("colorMetric").value;
+      for (const rec of segmentRecords) {
+        const style = getMetricColor(metric, rec.pointB);
+        rec.line.setStyle({ color: style.color, dashArray: style.dashArray });
+      }
+      renderLegend();
+    }
+
+    document.getElementById("colorMetric").addEventListener("change", recolorAllSegments);
+    renderLegend();
+
+    // --- 4. Parser Hook (GPS.js + Fallback) ---
+    const gpsLib = GpsCtor ? new GpsCtor() : null;
+    if (gpsLib && typeof gpsLib.on === "function") {
+      gpsLib.on("data", (data) => {
+        if (data.lat != null && data.lon != null) { state.lat = data.lat; state.lon = data.lon; }
+        if (data.alt != null) state.alt = data.alt;
+        if (data.speed != null) state.speedKnots = data.speed;
+        if (data.track != null) state.trackDeg = data.track;
+        if (data.hdop != null) state.hdop = data.hdop;
+        if (Array.isArray(data.satsActive)) {
+          state.satsUsed = new Set(data.satsActive.map(String));
+          state.satsUsedCount = state.satsUsed.size;
+        }
+        if (Array.isArray(data.satsVisible)) {
+          const now = Date.now();
+          for (const s of data.satsVisible) {
+            const id = String(s.prn ?? s.id ?? "");
+            if (!id) continue;
+            state.satsById.set(id, {
+              id,
+              el: Number(s.elevation ?? s.el ?? 0),
+              az: Number(s.azimuth ?? s.az ?? 0),
+              snr: Number(s.snr ?? 0),
+              seenAt: now
+            });
+          }
+        }
+      });
+    }
+
+    function ingestFallbackSentence(line) {
+      const parts = line.split("*")[0].split(",");
+      const type = parts[0].slice(3);
+      const talker = parts[0].slice(1, 3);
+
+      if (type === "GGA") {
+        if (parts[1]) state.utcTime = parts[1];
+        const lat = nmeaToDeg(parts[2], parts[3]);
+        const lon = nmeaToDeg(parts[4], parts[5]);
+        state.fixQuality = parseInt(parts[6] || "0", 10) || 0;
+        if (parts[7]) state.satsUsedCount = parseInt(parts[7], 10);
+        if (parts[8]) state.hdop = parseFloat(parts[8]);
+        if (parts[9]) state.alt = parseFloat(parts[9]);
+        if (lat != null && lon != null && state.fixQuality > 0) {
+          state.lat = lat; state.lon = lon;
+        }
+      } else if (type === "RMC") {
+        if (parts[1]) state.utcTime = parts[1];
+        if (parts[2] === "A") {
+          const lat = nmeaToDeg(parts[3], parts[4]);
+          const lon = nmeaToDeg(parts[5], parts[6]);
+          if (lat != null && lon != null) { state.lat = lat; state.lon = lon; }
+          if (parts[7]) state.speedKnots = parseFloat(parts[7]);
+          if (parts[8]) state.trackDeg = parseFloat(parts[8]);
+          if (!state.fixQuality) state.fixQuality = 1;
+        }
+      } else if (type === "VTG") {
+        if (parts[1]) state.trackDeg = parseFloat(parts[1]);
+        if (parts[5]) state.speedKnots = parseFloat(parts[5]);
+      } else if (type === "GSA") {
+        const used = new Set();
+        for (let i = 3; i <= 14; i++) if (parts[i]) used.add(parts[i].padStart(2, "0"));
+        state.satsUsed = used;
+        if (used.size > 0) state.satsUsedCount = used.size;
+        const hdop = parseFloat(parts[16]);
+        if (!Number.isNaN(hdop)) state.hdop = hdop;
+      } else if (type === "GSV") {
+        const now = Date.now();
+        for (let i = 4; i + 3 < parts.length; i += 4) {
+          const id = parts[i];
+          if (!id) continue;
+          state.satsById.set(id, {
+            id,
+            el: parseFloat(parts[i + 1]) || 0,
+            az: parseFloat(parts[i + 2]) || 0,
+            snr: parseFloat(parts[i + 3]) || 0,
+            talker,
+            seenAt: now
+          });
+        }
+      }
+    }
+
+    const logEl = document.getElementById("log");
+    const logQueue = [];
+    function appendLog(line, valid) {
+      logQueue.push(valid ? line : `[BAD CSUM] ${line}`);
+      if (logQueue.length > 500) logQueue.shift();
+    }
+
+    function feedChunk(chunk) {
+      state.lineBuffer += String(chunk);
+      const lines = state.lineBuffer.split(/\r?\n/);
+      state.lineBuffer = lines.pop() ?? "";
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line.startsWith("$")) continue;
+        const valid = verifyChecksum(line);
+        appendLog(line, valid);
+        if (!valid) continue;
+        if (gpsLib && typeof gpsLib.update === "function") {
+          try { gpsLib.update(line); } catch {}
+        }
+        ingestFallbackSentence(line);
+
+        if (state.lat != null && state.lon != null) {
+          const prev = state.points[state.points.length - 1];
+          const moved = !prev || prev.lat !== state.lat || prev.lon !== state.lon;
+          if (moved) {
+            const cog = state.trackDeg != null
+              ? state.trackDeg
+              : (prev ? bearingBetween(prev.lat, prev.lon, state.lat, state.lon) : null);
+
+            state.points.push({
+              lat: state.lat,
+              lon: state.lon,
+              speed: state.speedKnots,
+              hdop: state.hdop,
+              sats: state.satsUsedCount ?? (state.satsUsed.size || null),
+              cog,
+              utc: state.utcTime
+            });
+            if (state.points.length > 5000) state.points.shift();
+          }
+        }
+      }
+    }
+
+    // --- 5. Rendering (~10 Hz) ---
+    const skyCanvas = document.getElementById("skyCanvas");
+    const skyCtx = skyCanvas.getContext("2d");
+    const snrCanvas = document.getElementById("snrCanvas");
+    const snrCtx = snrCanvas.getContext("2d");
+
+    function drawSkyPlot(sats) {
+      const w = skyCanvas.width, h = skyCanvas.height;
+      const cx = w / 2, cy = h / 2 + 6, rMax = Math.min(w, h) * 0.4;
+      skyCtx.clearRect(0, 0, w, h);
+      skyCtx.strokeStyle = "#334155";
+      for (const frac of [1, 0.66, 0.33]) {
+        skyCtx.beginPath(); skyCtx.arc(cx, cy, rMax * frac, 0, Math.PI * 2); skyCtx.stroke();
+      }
+      skyCtx.fillStyle = "#94a3b8"; skyCtx.font = "11px sans-serif"; skyCtx.fillText("N", cx - 4, cy - rMax - 5);
+      for (const s of sats) {
+        const r = rMax * (1 - Math.max(0, Math.min(90, s.el)) / 90);
+        const rad = ((s.az - 90) * Math.PI) / 180;
+        const x = cx + r * Math.cos(rad), y = cy + r * Math.sin(rad);
+        const used = state.satsUsed.has(s.id) || state.satsUsed.has(s.id.replace(/^0+/, ""));
+        skyCtx.beginPath(); skyCtx.arc(x, y, used ? 8 : 6, 0, Math.PI * 2);
+        skyCtx.fillStyle = s.snr >= 35 ? "#22c55e" : s.snr >= 20 ? "#f59e0b" : "#64748b";
+        skyCtx.fill();
+        if (used) { skyCtx.strokeStyle = "#e2e8f0"; skyCtx.lineWidth = 2; skyCtx.stroke(); }
+        skyCtx.fillStyle = "#f8fafc"; skyCtx.font = "10px monospace"; skyCtx.fillText(s.id, x + 8, y + 3);
+      }
+    }
+
+    function drawSnrBars(sats) {
+      const w = snrCanvas.width, h = snrCanvas.height;
+      snrCtx.clearRect(0, 0, w, h);
+      const pad = 24, plotH = h - pad - 14, list = sats.slice(0, 16);
+      if (!list.length) return;
+      const barW = Math.max(6, (w - pad * 2) / list.length - 3);
+      list.forEach((s, i) => {
+        const x = pad + i * (barW + 3);
+        const bh = plotH * Math.min(1, Math.max(0, s.snr / 55));
+        snrCtx.fillStyle = s.snr >= 35 ? "#22c55e" : s.snr >= 20 ? "#f59e0b" : "#64748b";
+        snrCtx.fillRect(x, pad + (plotH - bh), barW, bh);
+        snrCtx.fillStyle = "#94a3b8"; snrCtx.font = "9px monospace"; snrCtx.fillText(s.id, x, h - 3);
+      });
+    }
+
+    let lastCogAngle = 0;
+    let lastFollow = 0;
+
+    setInterval(() => {
+      const now = Date.now();
+      const activeSats = [...state.satsById.values()].filter((s) => now - s.seenAt < 15000);
+      drawSkyPlot(activeSats);
+      drawSnrBars(activeSats);
+
+      const metric = document.getElementById("colorMetric").value;
+      const pts = state.points;
+
+      for (let i = Math.max(1, state.renderedSegmentCount); i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        createSegment(a, b, metric);
+
+        if (i - state.lastArrowIndex >= 12 && b.cog != null) {
+          state.lastArrowIndex = i;
+          const arrowIcon = L.divIcon({
+            className: "",
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+            html: `<div class="crumb-arrow" style="transform: rotate(${b.cog}deg);">▲</div>`
+          });
+          L.marker([b.lat, b.lon], { icon: arrowIcon, interactive: false }).addTo(arrowLayer);
+        }
+      }
+      state.renderedSegmentCount = pts.length;
+
+      const last = pts[pts.length - 1];
+      if (last) {
+        document.getElementById("kpiLatLon").textContent = `${last.lat.toFixed(5)}, ${last.lon.toFixed(5)}`;
+        cogMarker.setLatLng([last.lat, last.lon]);
+
+        const isStill = last.speed != null && last.speed < STILL_SPEED_THRESHOLD_KN;
+        if (!isStill && last.cog != null) lastCogAngle = last.cog;
+
+        const rotator = document.getElementById("cogRotator");
+        if (rotator) {
+          rotator.style.transform = `rotate(${lastCogAngle}deg)`;
+          rotator.classList.toggle("cog-still", isStill);
+        }
+        document.getElementById("cogBadge").textContent = isStill
+          ? `COG: STILL (${lastCogAngle.toFixed(0)}°)`
+          : `COG: ${lastCogAngle.toFixed(0)}°`;
+
+        if (now - lastFollow > 1200) {
+          map.panTo([last.lat, last.lon], { animate: false });
+          lastFollow = now;
+        }
+      }
+
+      document.getElementById("kpiAlt").textContent = state.alt != null ? state.alt.toFixed(1) : "—";
+      document.getElementById("kpiSpeed").textContent = state.speedKnots != null ? state.speedKnots.toFixed(1) : "—";
+      const satsDisp = state.satsUsedCount ?? state.satsUsed.size;
+      document.getElementById("kpiHdop").textContent = `${state.hdop != null ? state.hdop.toFixed(1) : "—"} / ${satsDisp}`;
+      document.getElementById("fixInfo").textContent = state.fixQuality > 0 ? `Fix Q=${state.fixQuality}` : "No Fix";
+
+      if (logQueue.length) {
+        logEl.textContent = logQueue.join("\n");
+        if (document.getElementById("autoScroll").checked) logEl.scrollTop = logEl.scrollHeight;
+      }
+    }, 100);
+
+    // --- 6. File Replay ---
+    let replayLines = [], replayIdx = 0, replayTimer = null;
+    const playPauseBtn = document.getElementById("playPauseBtn");
+    const seekRange = document.getElementById("seekRange");
+    const replayPos = document.getElementById("replayPos");
+
+    function stopReplay() { clearInterval(replayTimer); replayTimer = null; playPauseBtn.textContent = "Play"; }
+
+    document.getElementById("fileInput").addEventListener("change", async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      stopReplay();
+      const text = await file.text();
+      replayLines = text.split(/\r?\n/).filter((l) => l.trim().startsWith("$"));
+      replayIdx = 0;
+      seekRange.max = String(replayLines.length); seekRange.value = "0";
+      seekRange.disabled = replayLines.length === 0; playPauseBtn.disabled = replayLines.length === 0;
+      replayPos.textContent = `0 / ${replayLines.length}`;
+    });
+
+    playPauseBtn.addEventListener("click", () => {
+      if (replayTimer) return stopReplay();
+      const speed = Number(document.getElementById("speedSelect").value);
+      if (speed === 0) {
+        for (; replayIdx < replayLines.length; replayIdx++) feedChunk(replayLines[replayIdx] + "\n");
+        seekRange.value = String(replayIdx); replayPos.textContent = `${replayIdx} / ${replayLines.length}`;
+        return;
+      }
+      playPauseBtn.textContent = "Pause";
+      replayTimer = setInterval(() => {
+        const batch = Math.max(1, speed);
+        for (let i = 0; i < batch && replayIdx < replayLines.length; i++, replayIdx++) {
+          feedChunk(replayLines[replayIdx] + "\n");
+        }
+        seekRange.value = String(replayIdx); replayPos.textContent = `${replayIdx} / ${replayLines.length}`;
+        if (replayIdx >= replayLines.length) stopReplay();
+      }, 100);
+    });
+
+    seekRange.addEventListener("input", () => {
+      stopReplay(); replayIdx = Number(seekRange.value);
+      replayPos.textContent = `${replayIdx} / ${replayLines.length}`;
+    });
+
+    // --- 7. WebSocket & Web Serial ---
+    let ws = null;
+    const wsBtn = document.getElementById("wsToggle");
+    const statusBadge = document.getElementById("statusBadge");
+
+    wsBtn.addEventListener("click", () => {
+      if (ws) { ws.close(); return; }
+      ws = new WebSocket(document.getElementById("wsUrl").value.trim());
+      ws.onopen = () => {
+        statusBadge.textContent = "WS Connected"; statusBadge.classList.add("ok");
+        wsBtn.textContent = "Disconnect WS"; wsBtn.classList.add("danger");
+      };
+      ws.onmessage = async (ev) => feedChunk(ev.data instanceof Blob ? await ev.data.text() : ev.data);
+      ws.onclose = ws.onerror = () => {
+        ws = null; statusBadge.textContent = "WS Disconnected"; statusBadge.classList.remove("ok");
+        wsBtn.textContent = "Connect WS"; wsBtn.classList.remove("danger");
+      };
+    });
+
+    let serialPort = null, serialAbort = null;
+    const serialBtn = document.getElementById("serialToggle");
+    serialBtn.addEventListener("click", async () => {
+      if (serialPort) {
+        serialAbort?.abort();
+        try { await serialPort.close(); } catch {}
+        serialPort = null; serialBtn.textContent = "Connect Serial";
+        statusBadge.textContent = "Serial Closed"; statusBadge.classList.remove("ok");
+        return;
+      }
+      if (!("serial" in navigator)) return alert("Web Serial is not supported in this browser/context.");
+      try {
+        serialPort = await navigator.serial.requestPort();
+        const baudRate = Number(document.getElementById("baudRate").value);
+        await serialPort.open({ baudRate });
+        serialAbort = new AbortController();
+        serialBtn.textContent = "Disconnect Serial";
+        statusBadge.textContent = `Serial @ ${baudRate}`; statusBadge.classList.add("ok");
+        const decoder = new TextDecoderStream();
+        serialPort.readable.pipeTo(decoder.writable, { signal: serialAbort.signal }).catch(() => {});
+        const reader = decoder.readable.getReader();
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) feedChunk(value);
+        }
+      } catch (err) {
+        statusBadge.textContent = `Serial err: ${err.message}`;
+      }
+    });
+
+    // --- 8. Clear Track ---
+    document.getElementById("clearBtn").addEventListener("click", () => {
+      state.points = [];
+      state.renderedSegmentCount = 0;
+      state.lastArrowIndex = -1;
+      segmentRecords.length = 0;
+      trackLayer.clearLayers();
+      arrowLayer.clearLayers();
+      logQueue.length = 0;
+      logEl.textContent = "";
+    });
+  </script>
+</body>
+</html>
